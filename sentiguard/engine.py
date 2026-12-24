@@ -6,8 +6,7 @@
 import re
 from typing import Iterable, List, Optional
 
-from natasha import (Doc, MorphVocab, NewsEmbedding, NewsMorphTagger, NewsNERTagger, Segmenter,
-                     AddrExtractor)
+from natasha import Doc, MorphVocab, NewsEmbedding, NewsMorphTagger, NewsNERTagger, Segmenter
 from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_analyzer.predefined_recognizers import PhoneRecognizer
@@ -21,7 +20,7 @@ ENTITY_INFO = {
     "PER": ("ФИО, имя или фамилия человека (в любом падеже, с нормальной формой)", "natasha"),
     "LOC": ("Географическое название: город, страна, регион", "natasha"),
     "ORG": ("Организация", "natasha"),
-    "ADDRESS": ("Почтовый адрес: улица, дом, квартира", "natasha+regex"),
+    "ADDRESS": ("Почтовый адрес: улица, дом, квартира", "regex"),
     # Presidio
     "EMAIL_ADDRESS": ("Электронная почта", "presidio"),
     "PHONE_NUMBER": ("Телефон (РФ/СНГ и международные)", "regex+presidio"),
@@ -125,7 +124,6 @@ class Engine:
         emb = NewsEmbedding()
         self.morph_tagger = NewsMorphTagger(emb)
         self.ner_tagger = NewsNERTagger(emb)
-        self.addr_extractor = AddrExtractor(self.morph_vocab)
 
         provider = NlpEngineProvider(nlp_configuration={
             "nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}]})
@@ -183,21 +181,15 @@ class Engine:
         return hits
 
     def addresses(self, text: str) -> List[Hit]:
+        # AddrExtractor из natasha здесь был, но не дал ни одной находки: он отдаёт адрес
+        # отдельными частями, а код ждал их вместе (fact.parts) и всё отбрасывал. При этом он
+        # занимал три четверти времени разбора: 23 тысячи знаков шли 21-27 секунд, и чат
+        # отказывал по пределу в 30 (24.12.2026).
         out = []
         for m in ADDR_RX.finditer(text):
             out.append(Hit(m.start(), m.end(), "ADDRESS", 0.85, "regex", normal=m.group(0)))
         for m in INDEX_RX.finditer(text):
             out.append(Hit(m.start(), m.end(), "ADDRESS", 0.7, "regex", normal=m.group(0)))
-        try:
-            for m in self.addr_extractor(text):
-                parts = m.fact.parts if hasattr(m.fact, "parts") else []
-                # одиночный «город Москва» - это LOC, а не адрес; адрес - от двух частей с номером дома/улицей
-                kinds = {getattr(p, "type", None) for p in parts}
-                if len(parts) >= 2 and kinds & {"улица", "проспект", "переулок", "шоссе", "бульвар", "набережная",
-                                                "площадь", "проезд", "дом", "квартира", "микрорайон"}:
-                    out.append(Hit(m.start, m.stop, "ADDRESS", 0.8, "natasha-addr", normal=text[m.start:m.stop]))
-        except Exception:
-            pass
         return out
 
     # ----- Presidio -----
